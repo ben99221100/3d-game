@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>3D Car Road Game</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: #111;
+      font-family: Arial, sans-serif;
+    }
+
+    #hud {
+      position: fixed;
+      top: 15px;
+      left: 15px;
+      color: white;
+      background: rgba(0,0,0,0.6);
+      padding: 12px 16px;
+      border-radius: 10px;
+      font-size: 18px;
+      z-index: 10;
+    }
+
+    #message {
+      position: fixed;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      color: white;
+      background: rgba(0,0,0,0.75);
+      font-size: 40px;
+      text-align: center;
+      z-index: 20;
+    }
+
+    #message small {
+      display: block;
+      font-size: 20px;
+      margin-top: 15px;
+    }
+  </style>
+</head>
+<body>
+
+<div id="hud">
+  Time: <span id="time">10.0</span><br>
+  Speed: <span id="speed">0</span><br>
+  Use W A S D
+</div>
+
+<div id="message"></div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.164.1/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.164.1/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+
+let scene, camera, renderer;
+let car;
+let gameOver = false;
+
+const keys = {};
+const wheels = [];
+
+let speed = 0;
+let carAngle = Math.PI;
+let timeLeft = 10;
+
+const destinationZ = -120;
+const roadWidth = 12;
+
+const timeEl = document.getElementById('time');
+const speedEl = document.getElementById('speed');
+const messageEl = document.getElementById('message');
+
+init();
+animate();
+
+function init() {
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x87ceeb);
+  scene.fog = new THREE.Fog(0x87ceeb, 60, 220);
+
+  camera = new THREE.PerspectiveCamera(
+    65,
+    window.innerWidth / window.innerHeight,
+    0.1,
+    1000
+  );
+
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.shadowMap.enabled = true;
+  document.body.appendChild(renderer.domElement);
+
+  const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1.4);
+  scene.add(hemiLight);
+
+  const sun = new THREE.DirectionalLight(0xffffff, 2);
+  sun.position.set(20, 40, 20);
+  sun.castShadow = true;
+  scene.add(sun);
+
+  createWorld();
+  loadCar();
+
+  window.addEventListener('resize', onResize);
+
+  window.addEventListener('keydown', (e) => {
+    keys[e.key.toLowerCase()] = true;
+
+    if (e.key.toLowerCase() === 'r' && gameOver) {
+      location.reload();
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    keys[e.key.toLowerCase()] = false;
+  });
+}
+
+function createWorld() {
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(300, 400),
+    new THREE.MeshStandardMaterial({ color: 0x228b22 })
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  const road = new THREE.Mesh(
+    new THREE.PlaneGeometry(roadWidth, 260),
+    new THREE.MeshStandardMaterial({ color: 0x222222 })
+  );
+  road.rotation.x = -Math.PI / 2;
+  road.position.z = -60;
+  road.position.y = 0.01;
+  road.receiveShadow = true;
+  scene.add(road);
+
+  for (let z = 5; z > -125; z -= 10) {
+    const line = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.25, 4),
+      new THREE.MeshBasicMaterial({ color: 0xffffff })
+    );
+    line.rotation.x = -Math.PI / 2;
+    line.position.set(0, 0.03, z);
+    scene.add(line);
+  }
+
+  const finish = new THREE.Mesh(
+    new THREE.BoxGeometry(roadWidth, 0.15, 1),
+    new THREE.MeshBasicMaterial({ color: 0xff0000 })
+  );
+  finish.position.set(0, 0.08, destinationZ);
+  scene.add(finish);
+
+  const finishText = createTextSprite('FINISH');
+  finishText.position.set(0, 4, destinationZ);
+  scene.add(finishText);
+
+  for (let z = 10; z > -130; z -= 12) {
+    addTree(-10, z);
+    addTree(10, z - 4);
+  }
+}
+
+function addTree(x, z) {
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.25, 0.35, 2),
+    new THREE.MeshStandardMaterial({ color: 0x8b4513 })
+  );
+  trunk.position.set(x, 1, z);
+  scene.add(trunk);
+
+  const top = new THREE.Mesh(
+    new THREE.ConeGeometry(1.3, 3, 8),
+    new THREE.MeshStandardMaterial({ color: 0x0b6623 })
+  );
+  top.position.set(x, 3.2, z);
+  scene.add(top);
+}
+
+function loadCar() {
+  const loader = new GLTFLoader();
+
+  const dracoLoader = new DRACOLoader();
+  dracoLoader.setDecoderPath('https://unpkg.com/three@0.164.1/examples/jsm/libs/draco/gltf/');
+  loader.setDRACOLoader(dracoLoader);
+
+  loader.load(
+    './ferrari.glb',
+    (gltf) => {
+      car = gltf.scene;
+      car.scale.set(0.9, 0.9, 0.9);
+      car.position.set(0, 0, 8);
+      car.rotation.y = carAngle + Math.PI;
+
+      car.traverse((obj) => {
+        if (obj.isMesh) {
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+        }
+
+        if (obj.name && obj.name.toLowerCase().includes('wheel')) {
+          wheels.push(obj);
+        }
+      });
+
+      scene.add(car);
+    },
+    undefined,
+    () => {
+      console.warn('Could not load ferrari.glb, using fallback car.');
+      car = createFallbackCar();
+      scene.add(car);
+    }
+  );
+}
+
+function createFallbackCar() {
+  const group = new THREE.Group();
+
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(2.2, 0.7, 4),
+    new THREE.MeshStandardMaterial({ color: 0xff0000 })
+  );
+  body.position.y = 0.7;
+  group.add(body);
+
+  const cabin = new THREE.Mesh(
+    new THREE.BoxGeometry(1.5, 0.6, 1.5),
+    new THREE.MeshStandardMaterial({ color: 0x111111 })
+  );
+  cabin.position.set(0, 1.25, -0.3);
+  group.add(cabin);
+
+  const wheelGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.35, 24);
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x050505 });
+
+  const positions = [
+    [-1.15, 0.35, 1.25],
+    [1.15, 0.35, 1.25],
+    [-1.15, 0.35, -1.25],
+    [1.15, 0.35, -1.25],
+  ];
+
+  for (const p of positions) {
+    const wheel = new THREE.Mesh(wheelGeo, wheelMat);
+    wheel.rotation.z = Math.PI / 2;
+    wheel.position.set(...p);
+    wheels.push(wheel);
+    group.add(wheel);
+  }
+
+  group.position.set(0, 0, 8);
+  group.rotation.y = carAngle;
+
+  return group;
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+
+  if (car && !gameOver) {
+    updateCar();
+    updateTimer();
+    updateCamera();
+    checkWinLose();
+  }
+
+  renderer.render(scene, camera);
+}
+
+function updateCar() {
+  const acceleration = 0.012;
+  const braking = 0.018;
+  const friction = 0.985;
+  const turnSpeed = 0.035;
+
+  if (keys.w) speed += acceleration;
+  if (keys.s) speed -= braking;
+
+  speed *= friction;
+  speed = THREE.MathUtils.clamp(speed, -0.12, 0.55);
+
+  if (Math.abs(speed) > 0.01) {
+    if (keys.a) carAngle += turnSpeed * Math.sign(speed);
+    if (keys.d) carAngle -= turnSpeed * Math.sign(speed);
+  }
+
+  car.rotation.y = carAngle + Math.PI;
+
+  car.position.x += Math.sin(carAngle) * speed;
+  car.position.z += Math.cos(carAngle) * speed;
+
+  const offRoad = Math.abs(car.position.x) > roadWidth / 2;
+
+  if (offRoad) {
+    speed *= 0.88;
+  }
+
+  for (const wheel of wheels) {
+    wheel.rotation.x += speed * 8;
+  }
+
+  speedEl.textContent = Math.round(Math.abs(speed) * 160);
+}
+
+function updateTimer() {
+  timeLeft -= 1 / 60;
+  timeEl.textContent = Math.max(0, timeLeft).toFixed(1);
+}
+
+function updateCamera() {
+  const cameraDistance = 8;
+  const cameraHeight = 4;
+
+  const targetX = car.position.x - Math.sin(carAngle) * cameraDistance;
+  const targetZ = car.position.z - Math.cos(carAngle) * cameraDistance;
+
+  camera.position.lerp(
+    new THREE.Vector3(targetX, car.position.y + cameraHeight, targetZ),
+    0.08
+  );
+
+  camera.lookAt(car.position.x, car.position.y + 1, car.position.z);
+}
+
+function checkWinLose() {
+  if (car.position.z <= destinationZ) {
+    endGame('You won!<br><small>Press R to restart</small>');
+  }
+
+  if (timeLeft <= 0) {
+    endGame('Time is up!<br><small>Press R to restart</small>');
+  }
+}
+
+function endGame(text) {
+  gameOver = true;
+  messageEl.innerHTML = text;
+  messageEl.style.display = 'flex';
+}
+
+function createTextSprite(text) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = 'white';
+  ctx.font = 'bold 70px Arial';
+  ctx.textAlign = 'center';
+  ctx.fillText(text, 256, 85);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  const material = new THREE.SpriteMaterial({ map: texture });
+  const sprite = new THREE.Sprite(material);
+
+  sprite.scale.set(8, 2, 1);
+  return sprite;
+}
+
+function onResize() {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
+</script>
+
+</body>
+</html>
